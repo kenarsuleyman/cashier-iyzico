@@ -71,9 +71,16 @@ Schedule::command('cashier:sync')->hourly();
 
 ### Webhooks
 
-1. Set the webhook URL `https://your-app.com/iyzico/webhook` in the iyzico merchant panel, under **Ayarlar > Firma Ayarları > İşyeri Bildirimleri**. Set it in both the payment and the subscription notification fields.
-2. Ask iyzico (entegrasyon@iyzico.com) to enable the **X-IYZ-SIGNATURE-V3** header for your account, and set `IYZICO_MERCHANT_ID`.
-3. Until V3 is enabled, signatures can't be verified. In that case set `IYZICO_WEBHOOK_VERIFY=false`, but only temporarily.
+> **Using webhooks requires iyzico to enable webhook signatures (X-IYZ-SIGNATURE-V3) on your account.**
+> They are not enabled by default, in the sandbox or in production. To enable them, email **entegrasyon@iyzico.com** with your merchant ID and ask for the *X-IYZ-SIGNATURE-V3 webhook signature*. Do this separately for your sandbox and live accounts.
+>
+> Until it is enabled, iyzico sends an empty `X-Iyz-Signature` header and no V3 header. Cashier rejects those webhooks with `403`, and iyzico retries them 3 times at 15-minute intervals before giving up. Cashier only verifies V3; the deprecated V1 and V2 signatures are not supported.
+
+1. Ask iyzico to enable the **X-IYZ-SIGNATURE-V3** header for your account, as described above. Set `IYZICO_MERCHANT_ID`, which is required to verify subscription webhooks.
+2. Set the webhook URL `https://your-app.com/iyzico/webhook` in the iyzico merchant panel, under **Ayarlar > Firma Ayarları > İşyeri Bildirimleri**. Set it in both the payment and the subscription notification fields.
+3. For local testing only, `IYZICO_WEBHOOK_VERIFY=false` accepts unsigned webhooks. Never use it in production: anyone could then post fake payment and subscription events to your app.
+
+Webhooks are optional. Without them Cashier still works. Payments complete through the 3DS and checkout callbacks, and the scheduled `cashier:sync` command picks up subscription renewals and failed payments by polling iyzico. That means up to an hour's delay, and no `SubscriptionRenewed` or `SubscriptionPaymentFailed` events.
 
 Cashier's routes are registered without the `web` middleware group, so they need no CSRF exclusion.
 

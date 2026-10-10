@@ -91,6 +91,36 @@ class SignatureTest extends TestCase
         $this->assertTrue($signature->verifyWebhook($payload, $expected));
     }
 
+    /**
+     * Real X-Iyz-Signature-V3 values from iyzipay-php samples/webhook_Signature_Validation.php.
+     */
+    public function test_official_v3_sample_signatures(): void
+    {
+        $signature = new Signature('sandbox-UuLnD7wZa0a3DmytfIrwHQqAMfqCNJrs');
+
+        $this->assertTrue($signature->verifyWebhook([
+            'paymentConversationId' => 'conversationId',
+            'merchantId' => 3382172,
+            'token' => 'e828c62d-fd12-4b1a-ad5a-380f15fe6596',
+            'status' => 'SUCCESS',
+            'iyziReferenceCode' => '77e1635c-6b39-475a-8b7b-ca15ad0cd4ac',
+            'iyziEventType' => 'CHECKOUT_FORM_AUTH',
+            'iyziEventTime' => 1721825036103,
+            'iyziPaymentId' => 22483975,
+        ], '4031c575763486a2d2bf3f7ace0baebfcd6bed65393ab4df3fe80c00d5fd6878'));
+
+        $this->assertTrue($signature->verifyWebhook([
+            'paymentConversationId' => 'conversationId',
+            'merchantId' => 3382172,
+            'paymentId' => 22484059,
+            'status' => 'SUCCESS',
+            'iyziReferenceCode' => 'a9af8e6b-4401-4928-b6b8-40419aaa3d0f',
+            'iyziEventType' => 'API_AUTH',
+            'iyziEventTime' => 1721825828467,
+            'iyziPaymentId' => 22484059,
+        ], '92c7a72b7741bc83eb696066605c894778c87297b2c88d6037670666230e18ae'));
+    }
+
     public function test_subscription_webhook_signature_uses_merchant_id_first(): void
     {
         $signature = new Signature('secret');

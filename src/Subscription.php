@@ -258,6 +258,9 @@ class Subscription extends Model
 
         $this->save();
 
+        // An upgrade with "NOW" starts a new billing period at iyzico; refresh the period end.
+        rescue(fn () => $this->syncIyzicoStatus(), report: false);
+
         return $this;
     }
 
