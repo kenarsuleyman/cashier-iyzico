@@ -150,6 +150,10 @@ Tested from a real browser against a deployed test app:
 ## Sandbox checks for the cashier-core engine (2026-10-11)
 
 - **The first payment can save the card.** `registerCard=1` on a NON3D `/payment/auth` returns `cardUserKey` and `cardToken`.
+  - Without `paymentCard.cardUserKey`, iyzico creates a **new** card user even when the email already has one. With it, the card is added to the existing user.
+  - ⚠️ **3DS with `registerCard=1` does not work for us.** `/payment/v2/3dsecure/auth` returns no `cardUserKey`/`cardToken`, and the card did not show up under the customer's `cardUserKey` (browser test, 2026-10-11). The driver therefore stores the card with `/cardstorage/card` first and runs 3DS with the token.
+  - **Card storage does not deduplicate.** Storing the same card again returns a new `cardToken`, so deleting the token after a failed 3DS is safe.
+  - **Paying with an already stored card** in the checkout form returns no token. The driver matches the stored card on BIN and last four digits.
 - **Lookup by our own key works.** `/payment/detail` with `paymentConversationId` returns:
   - a successful payment: `status=success`, `paymentStatus=SUCCESS`;
   - a declined payment: `status=failure`, `paymentStatus=FAILURE`, with the bank error code (e.g. 10051);

@@ -5,6 +5,7 @@ namespace CashierIyzico;
 use Carbon\CarbonImmutable;
 use CashierCore\Contracts\Gateway;
 use CashierCore\Contracts\SupportsInstallments;
+use CashierCore\Enums\ChargeStatus;
 use CashierCore\Enums\DeclineType;
 use CashierCore\Enums\WebhookType;
 use CashierCore\Exceptions\InvalidGatewayRequest;
@@ -162,21 +163,37 @@ class IyzicoGateway implements Gateway, SupportsInstallments
         }
 
         // A card (raw or stored): 3D Secure with the bank's page.
-        $body['paymentCard'] = $request->source instanceof CardData
+        $source = $request->source;
+        $reference = '3ds:'.$request->idempotencyKey;
+
+        // registerCard=1 on 3DS neither returns the token from /payment/v2/3dsecure/auth nor attaches
+        // the card to the customer's cardUserKey (sandbox, 2026-10-11). Store the card first, then
+        // run 3DS with the token; the token rides along in the reference for completeOnSession.
+        if ($source instanceof CardData && $request->saveCard) {
+            $source = $this->saveCard($request->customer, $source);
+            $reference .= '|'.implode('|', [$source->customerReference, $source->token, $source->expiryMonth, $source->expiryYear]);
+        }
+
+        $body['paymentCard'] = $source instanceof CardData
             ? [
-                'cardHolderName' => $request->source->holderName,
-                'cardNumber' => $request->source->digits(),
-                'expireMonth' => $request->source->expiryMonth,
-                'expireYear' => $request->source->expiryYear,
-                'cvc' => $request->source->cvc,
-                'registerCard' => $request->saveCard ? 1 : 0,
+                'cardHolderName' => $source->holderName,
+                'cardNumber' => $source->digits(),
+                'expireMonth' => $source->expiryMonth,
+                'expireYear' => $source->expiryYear,
+                'cvc' => $source->cvc,
             ]
-            : ['cardUserKey' => $request->source->customerReference, 'cardToken' => $request->source->token];
+            : ['cardUserKey' => $source->customerReference, 'cardToken' => $source->token];
 
-        $response = $this->request('/payment/3dsecure/initialize', $body);
-        $this->assertSigned($response, Signature::THREEDS_INITIALIZE, '3DS initialize');
+        try {
+            $response = $this->request('/payment/3dsecure/initialize', $body);
+            $this->assertSigned($response, Signature::THREEDS_INITIALIZE, '3DS initialize');
+        } catch (\Throwable $e) {
+            $this->forgetStoredCard($reference);
 
-        return PendingAction::html((string) base64_decode($response['threeDSHtmlContent'] ?? '', true), '3ds:'.$request->idempotencyKey, $response);
+            throw $e;
+        }
+
+        return PendingAction::html((string) base64_decode($response['threeDSHtmlContent'] ?? '', true), $reference, $response);
     }
 
     public function completeOnSession(Request $callback, PendingPaymentContext $context): ChargeResult
@@ -213,7 +230,15 @@ class IyzicoGateway implements Gateway, SupportsInstallments
             return $this->failure($context->idempotencyKey, $response);
         }
 
-        return $this->success($context->idempotencyKey, $response);
+        $result = $this->success($context->idempotencyKey, $response);
+
+        // Paid with a card the customer had already stored: the form returns no token, so link
+        // the stored card the payment was made with.
+        if ($context->saveCard && $result->savedCard === null) {
+            return $this->withSavedCard($result, $this->findStoredCard($context->customer, $response));
+        }
+
+        return $result;
     }
 
     protected function completeThreeds(Request $callback, PendingPaymentContext $context): ChargeResult
@@ -230,17 +255,95 @@ class IyzicoGateway implements Gateway, SupportsInstallments
         }
 
         if (($data['status'] ?? null) !== 'success' || (string) ($data['mdStatus'] ?? '') !== '1') {
+            $this->forgetStoredCard($context->gatewayReference);
+
             return ChargeResult::failed($context->idempotencyKey, 'mdStatus_'.($data['mdStatus'] ?? 'unknown'), '3D Secure verification failed.', DeclineType::Authentication, $data['paymentId'] ?? null, $data);
         }
 
         // 3DS v2 completion: paidPrice, basketId and currency must match the initialization.
-        return $this->sendPayment('/payment/v2/3dsecure/auth', [
+        $result = $this->sendPayment('/payment/v2/3dsecure/auth', [
             'conversationId' => $context->idempotencyKey,
             'paymentId' => (string) $data['paymentId'],
             'paidPrice' => $context->amount->toDecimalString(),
             'basketId' => PaymentPayload::basketId($context->idempotencyKey),
             'currency' => $context->amount->currency,
         ], $context->idempotencyKey, Signature::PAYMENT);
+
+        return match ($result->status) {
+            ChargeStatus::Succeeded => $this->withSavedCard($result, $this->storedCardFromReference($context->gatewayReference, $result->raw)),
+            ChargeStatus::Failed => tap($result, fn () => $this->forgetStoredCard($context->gatewayReference)),
+            default => $result,
+        };
+    }
+
+    /**
+     * The card stored before 3DS: "3ds:<key>|<cardUserKey>|<cardToken>|<month>|<year>".
+     */
+    protected function storedCardFromReference(?string $reference, array $response = []): ?CardToken
+    {
+        $parts = explode('|', (string) $reference);
+
+        if (count($parts) !== 5) {
+            return null;
+        }
+
+        return $this->cardToken([
+            'cardUserKey' => $parts[1],
+            'cardToken' => $parts[2],
+            'expireMonth' => $parts[3] ?: null,
+            'expireYear' => $parts[4] ?: null,
+        ] + array_intersect_key($response, array_flip(['cardAssociation', 'cardType', 'lastFourDigits', 'binNumber', 'cardFamily'])));
+    }
+
+    /**
+     * Remove a card stored for a 3DS payment that did not go through. iyzico issues a new token
+     * every time a card is stored, so this never touches a card saved earlier.
+     */
+    protected function forgetStoredCard(?string $reference): void
+    {
+        if ($card = $this->storedCardFromReference($reference)) {
+            try {
+                $this->deleteCard($card);
+            } catch (\Throwable) {
+                // Best effort: an orphaned token is harmless.
+            }
+        }
+    }
+
+    /**
+     * The customer's stored card a payment was made with, matched on BIN and last four digits.
+     */
+    protected function findStoredCard(CustomerProfile $customer, array $payment): ?CardToken
+    {
+        $bin = substr((string) ($payment['binNumber'] ?? ''), 0, 6);
+        $lastFour = (string) ($payment['lastFourDigits'] ?? '');
+
+        if ($bin === '' || $lastFour === '' || ! $customer->gatewayReference) {
+            return null;
+        }
+
+        try {
+            $cards = $this->listCards($customer);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        foreach ($cards as $card) {
+            if ($card->lastFour === $lastFour && str_starts_with((string) $card->bin, $bin)) {
+                return $card;
+            }
+        }
+
+        return null;
+    }
+
+    protected function withSavedCard(ChargeResult $result, ?CardToken $card): ChargeResult
+    {
+        if ($card === null || ! $result->successful()) {
+            return $result;
+        }
+
+        return new ChargeResult($result->status, $result->idempotencyKey, $result->gatewayPaymentId, $result->charged, $card, $result->failureCode, $result->failureMessage, $result->declineType, $result->raw);
     }
 
     // ---------------------------------------------------------------- refunds

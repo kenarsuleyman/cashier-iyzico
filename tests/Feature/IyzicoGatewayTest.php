@@ -186,9 +186,11 @@ class IyzicoGatewayTest extends TestCase
         $callbackUrl = null;
 
         Http::fake([
+            // The card is stored first: registerCard=1 on 3DS does not return a token.
+            '*/cardstorage/card' => Http::response(['cardToken' => 'card-token-3ds'] + $this->storedCardResponse()),
             '*/payment/3dsecure/initialize' => function (Request $request) use (&$callbackUrl) {
                 $callbackUrl = $request['callbackUrl'];
-                $this->assertSame(1, $request['paymentCard']['registerCard']);
+                $this->assertSame(['cardUserKey' => 'user-key-1', 'cardToken' => 'card-token-3ds'], $request['paymentCard']);
 
                 return Http::response($this->signed([
                     'status' => 'success', 'paymentId' => '555', 'conversationId' => $request['conversationId'],
@@ -196,7 +198,7 @@ class IyzicoGatewayTest extends TestCase
                 ], Signature::THREEDS_INITIALIZE));
             },
             '*/payment/v2/3dsecure/auth' => fn (Request $request) => Http::response($this->paymentResponse($request, [
-                'price' => (float) $request['paidPrice'], 'cardUserKey' => 'user-key-1', 'cardToken' => 'card-token-3ds', 'cardAssociation' => 'MASTER_CARD',
+                'price' => (float) $request['paidPrice'], 'cardAssociation' => 'MASTER_CARD', 'cardType' => 'CREDIT_CARD',
             ])),
             '*/payment/auth' => fn (Request $request) => Http::response($this->paymentResponse($request)),
         ]);
@@ -221,6 +223,9 @@ class IyzicoGatewayTest extends TestCase
         $subscription = $user->subscription();
         $this->assertSame(SubscriptionStatus::Active, $subscription->status);
         $this->assertSame('card-token-3ds', $subscription->paymentMethod->token);
+        $this->assertSame('0008', $subscription->paymentMethod->last_four);
+        $this->assertSame(12, $subscription->paymentMethod->exp_month);
+        $this->assertSame('user-key-1', $user->cashierCustomer()->reference);
 
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/payment/v2/3dsecure/auth')
             && $request['paymentId'] === '555'
@@ -234,6 +239,60 @@ class IyzicoGatewayTest extends TestCase
         Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/payment/auth')
             && $request['paymentCard'] === ['cardUserKey' => 'user-key-1', 'cardToken' => 'card-token-3ds']);
         $this->assertTrue($subscription->invoices()->first()->isPaid());
+    }
+
+    public function test_a_card_stored_for_a_failed_3ds_payment_is_deleted(): void
+    {
+        Http::fake([
+            '*/cardstorage/card' => Http::response($this->storedCardResponse()),
+            '*/payment/3dsecure/initialize' => fn (Request $request) => Http::response($this->signed([
+                'status' => 'success', 'paymentId' => '555', 'conversationId' => $request['conversationId'], 'threeDSHtmlContent' => base64_encode('<form></form>'),
+            ], Signature::THREEDS_INITIALIZE)),
+        ]);
+
+        $user = $this->createCustomer();
+        $payment = $user->pay(5000, ['card' => $this->card(), 'save_card' => true])->payment();
+
+        $callback = ['status' => 'failure', 'paymentId' => '555', 'conversationData' => '', 'conversationId' => $payment->idempotency_key, 'mdStatus' => '0'];
+        $callback['signature'] = app(Signature::class)->forResponse($callback, Signature::THREEDS_CALLBACK);
+        $this->post(route('cashier.callback', ['iyzico', $payment->id]), $callback);
+
+        $this->assertSame(PaymentStatus::Failed, $payment->fresh()->status);
+        $this->assertFalse($user->hasPaymentMethod());
+        Http::assertSent(fn (Request $request) => $request->method() === 'DELETE' && str_ends_with($request->url(), '/cardstorage/card')
+            && $request['cardUserKey'] === 'user-key-1' && $request['cardToken'] === 'card-token-1');
+    }
+
+    public function test_checkout_form_paid_with_an_already_stored_card_links_that_card(): void
+    {
+        Http::fake([
+            '*/cardstorage/cards' => Http::response(['status' => 'success', 'cardUserKey' => 'user-key-1', 'cardDetails' => [
+                ['cardToken' => 'other-card', 'binNumber' => '45435900', 'lastFourDigits' => '0006', 'cardAssociation' => 'VISA'],
+                ['cardToken' => 'card-token-1', 'binNumber' => '55287900', 'lastFourDigits' => '0008', 'cardAssociation' => 'MASTER_CARD'],
+            ]]),
+            '*/checkoutform/initialize/auth/ecom' => function (Request $request) {
+                $this->assertSame('user-key-1', $request['cardUserKey']);
+
+                return Http::response($this->signed([
+                    'status' => 'success', 'conversationId' => $request['conversationId'], 'token' => 'cf-token', 'checkoutFormContent' => '<script></script>', 'tokenExpireTime' => 1800,
+                ], Signature::CHECKOUT_FORM_INITIALIZE));
+            },
+            // The customer picked a stored card, so no cardUserKey/cardToken come back.
+            '*/checkoutform/auth/ecom/detail' => fn (Request $request) => Http::response($this->signed([
+                'status' => 'success', 'paymentStatus' => 'SUCCESS', 'paymentId' => '888', 'conversationId' => $request['conversationId'],
+                'price' => 50.0, 'paidPrice' => 50.0, 'currency' => 'TRY', 'basketId' => 'B1', 'token' => 'cf-token',
+                'binNumber' => '552879', 'lastFourDigits' => '0008',
+            ], Signature::CHECKOUT_FORM_RESULT)),
+        ]);
+
+        $user = $this->createCustomer();
+        $user->cashierCustomer('iyzico')->forceFill(['reference' => 'user-key-1'])->save();
+
+        $payment = $user->pay(5000, ['save_card' => true])->payment();
+        $this->post(route('cashier.callback', ['iyzico', $payment->id]), ['token' => 'cf-token']);
+
+        $this->assertTrue($payment->fresh()->isSucceeded());
+        $this->assertSame('card-token-1', $payment->fresh()->paymentMethod->token);
     }
 
     public function test_tampered_3ds_callbacks_are_rejected(): void

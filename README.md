@@ -38,7 +38,7 @@ Then follow the cashier-core README: add the `Billable` trait, define prices in 
 |---|---|
 | Idempotency key of each attempt | `conversationId`; `basketId` is derived from it |
 | Off-session charge (renewals, `charge()`) | `POST /payment/auth` with `cardUserKey` + `cardToken` |
-| On-session payment with a card (`pay(['card' => …])`, `checkout(['card' => …])`) | 3DS: `/payment/3dsecure/initialize` (`registerCard=1` when the card is saved), then the callback, then `/payment/v2/3dsecure/auth` |
+| On-session payment with a card (`pay(['card' => …])`, `checkout(['card' => …])`) | 3DS: when the card is to be saved, it is first stored with `/cardstorage/card` and 3DS runs with the token; then `/payment/3dsecure/initialize`, the callback, and `/payment/v2/3dsecure/auth` |
 | On-session payment without a card | Checkout form (redirect to `paymentPageUrl`); the result is fetched by token |
 | Pay page with a saved card | 3DS with `cardUserKey` + `cardToken` |
 | Reconciliation of unknown outcomes | `/payment/detail` by `paymentConversationId` (`5087` = not found) |
@@ -47,7 +47,9 @@ Then follow the cashier-core README: add the `Billable` trait, define prices in 
 
 ⚠️ **iyzico does not reject a reused `conversationId`: it charges again.** cashier-core never re-sends a charge whose outcome is unknown. It looks the charge up first and retries with a new key.
 
-**Saving a card through the hosted checkout form.** The form only stores the card when the customer ticks "save card". For subscriptions, prefer 3DS with your own card form (`registerCard=1` always stores it). Alternatively, the engine's dunning and pay page cover the case where no card was saved.
+**Saving a card through 3DS.** iyzico's `registerCard=1` on 3DS does not return the token, and it does not attach the card to the customer's `cardUserKey` either. So when a 3DS payment should save the card, the driver stores it first through card storage and pays with the token. If 3DS then fails, the stored card is deleted again.
+
+**Saving a card through the hosted checkout form.** The form only stores a new card when the customer ticks "save card". If the customer pays with a card they had already stored, the driver links that card (matched on BIN and last four digits). For subscriptions, prefer 3DS with your own card form, which always saves the card. Alternatively, the engine's dunning and pay page cover the case where no card was saved.
 
 **Declines.** They map to cashier-core decline types:
 - **Hard** (`10012`, `10034`, `10041`, `10043`, `10054`, `10057`, `10093`): not retried until the card changes.
