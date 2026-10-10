@@ -2,132 +2,105 @@
 
 namespace CashierIyzico\Tests\Live;
 
-use CashierIyzico\Cashier;
-use CashierIyzico\Exceptions\IncompletePayment;
-use CashierIyzico\Payments;
-use Illuminate\Support\Arr;
+use CashierCore\Billing\BillingRunner;
+use CashierCore\Enums\DeclineType;
+use CashierCore\Enums\SubscriptionStatus;
+use CashierCore\Exceptions\IncompletePayment;
+use CashierCore\Gateway\Data\Money;
+use CashierCore\Gateway\Data\PaymentLookup;
+use CashierIyzico\IyzicoGateway;
+use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * The iyzico driver against the real sandbox, driven through the cashier-core engine.
+ */
 #[Group('live')]
 class PaymentsTest extends LiveTestCase
 {
-    public function test_authentication_and_bin_lookup(): void
+    protected function gateway(): IyzicoGateway
     {
-        $bin = Cashier::binCheck('55287900');
-
-        $this->assertSame('success', $bin['status']);
-        $this->assertSame('MASTER_CARD', $bin['cardAssociation']);
+        return app(IyzicoGateway::class);
     }
 
-    public function test_installments(): void
+    public function test_bin_and_installments(): void
     {
-        $details = Cashier::installments(10000, '55287900');
-
-        $this->assertNotEmpty($details);
-        $this->assertNotEmpty($details[0]['installmentPrices']);
-        $this->assertArrayHasKey('force3ds', $details[0]);
+        $this->assertSame('MASTER_CARD', $this->gateway()->binCheck('55287900')['cardAssociation']);
+        $this->assertNotEmpty($this->gateway()->installmentOptions(Money::of(10000, 'TRY'), '55287900')[0]['installmentPrices']);
     }
 
-    public function test_charge_find_and_partial_refund(): void
+    public function test_saved_card_charge_lookup_and_partial_refund(): void
     {
         $user = $this->createLiveCustomer();
 
-        // Response signatures are verified against the real sandbox here.
-        $payment = $user->charge(10050, $this->card(), ['description' => 'Live test']);
+        $method = $user->addPaymentMethod($this->card(self::CARD_SUCCESS));
+        $this->assertSame('0008', $method->last_four);
+        $this->assertNotNull($user->cashierCustomer('iyzico')->reference);
+        $this->assertCount(1, $this->gateway()->listCards($user->cashierCustomerProfile('iyzico')));
 
+        // Response signatures are verified against the real sandbox.
+        $payment = $user->charge(10050, options: ['description' => 'Live test']);
         $this->assertTrue($payment->isSucceeded());
-        $this->assertSame(10050, $payment->rawAmount());
-        $this->assertSame('0008', $payment->lastFour());
 
-        $found = $user->findPayment($payment->id());
-        $this->assertSame($payment->id(), $found->id());
-        $this->assertSame(10050, $found->rawPaidAmount());
+        // Reconciliation path: look the payment up by our idempotency key (conversationId).
+        $found = $this->gateway()->findPayment(PaymentLookup::byIdempotencyKey($payment->idempotency_key));
+        $this->assertTrue($found->successful());
+        $this->assertSame($payment->gateway_payment_id, $found->gatewayPaymentId);
+        $this->assertNull($this->gateway()->findPayment(PaymentLookup::byIdempotencyKey('ck_never_sent_'.uniqid())));
 
         $refund = $payment->refund(2500);
+        $this->assertTrue($refund->isSucceeded());
 
-        $this->assertSame('success', $refund['status']);
-        $this->assertSame(2500, Cashier::toMinorUnits($refund['price']));
+        $user->deletePaymentMethod($method);
+        $this->assertSame([], $this->gateway()->listCards($user->cashierCustomerProfile('iyzico')));
     }
 
-    public function test_same_day_cancel(): void
+    public function test_declined_card_is_a_soft_decline(): void
     {
-        $payment = $this->createLiveCustomer()->charge(5000, $this->card());
+        $user = $this->createLiveCustomer();
+        $user->addPaymentMethod($this->card(self::CARD_INSUFFICIENT_FUNDS));
 
-        $cancel = $payment->cancel('BUYER_REQUEST', 'Live test cancel');
-
-        $this->assertSame('success', $cancel['status']);
-        $this->assertSame($payment->id(), (string) $cancel['paymentId']);
-    }
-
-    public function test_declined_card(): void
-    {
         try {
-            $this->createLiveCustomer()->charge(5000, $this->card(self::CARD_INSUFFICIENT_FUNDS));
-            $this->fail('Expected the charge to be declined.');
+            $user->charge(5000);
+            $this->fail('Expected a decline.');
         } catch (IncompletePayment $e) {
-            $this->assertNotNull($e->errorCode);
-            $this->assertNotEmpty($e->getMessage());
+            $this->assertSame('10051', $e->payment->failure_code);
+            $this->assertSame(DeclineType::Soft, $e->payment->decline_type);
         }
     }
 
-    public function test_threeds_initialize_returns_the_bank_page(): void
+    public function test_subscription_is_renewed_by_the_billing_run_in_the_sandbox(): void
     {
-        $challenge = $this->createLiveCustomer()->chargeWithThreeds(5000, $this->card(), [
-            'success_url' => 'https://cashier-iyzico.test/thanks',
-        ]);
+        $user = $this->createLiveCustomer();
+        $user->addPaymentMethod($this->card(self::CARD_SUCCESS));
 
-        $this->assertNotNull($challenge->paymentId());
-        $this->assertStringContainsStringIgnoringCase('<form', $challenge->html());
+        $subscription = $user->newSubscription('default', 'basic-monthly')->create();
+        $this->assertSame(SubscriptionStatus::Active, $subscription->status);
+
+        // Upgrade mid-period and charge the prorated difference now.
+        Carbon::setTestNow(now()->addDays(15));
+        $subscription->swapAndInvoice('pro-monthly');
+        $this->assertTrue($subscription->invoices()->first()->isPaid());
+
+        // A month later the billing run charges the renewal with the saved card (NON3D, paymentGroup SUBSCRIPTION).
+        Carbon::setTestNow($subscription->fresh()->current_period_end->copy()->addMinute());
+        app(BillingRunner::class)->run();
+
+        $renewal = $subscription->invoices()->first();
+        $this->assertSame('subscription_cycle', $renewal->billing_reason);
+        $this->assertTrue($renewal->isPaid());
+        $this->assertSame(30000, $renewal->amount_paid);
+        $this->assertSame(3, $subscription->payments()->where('status', 'succeeded')->count());
     }
 
-    public function test_checkout_form_initialize(): void
-    {
-        $checkout = $this->createLiveCustomer()->checkoutCharge(5000, 'Live checkout');
-
-        $this->assertNotEmpty($checkout->token());
-        $this->assertStringContainsString('iyzipay', $checkout->content());
-        $this->assertStringStartsWith('https://', $checkout->url());
-    }
-
-    public function test_guest_checkout_form_initialize(): void
-    {
-        $checkout = Payments::checkout(5000, [
-            'id' => 'guest-'.uniqid(),
-            'name' => 'Ayşe',
-            'surname' => 'Demir',
-            'identityNumber' => '11111111111',
-            'email' => 'ayse@example.com',
-            'gsmNumber' => '+905350000001',
-            'registrationAddress' => 'Kadıköy',
-            'city' => 'Istanbul',
-            'country' => 'Turkey',
-        ], [
-            'contactName' => 'Ayşe Demir',
-            'address' => 'Kadıköy',
-            'city' => 'Istanbul',
-            'country' => 'Turkey',
-        ]);
-
-        $this->assertNotEmpty($checkout->token());
-    }
-
-    public function test_stored_cards(): void
+    public function test_on_session_3ds_and_checkout_form_start(): void
     {
         $user = $this->createLiveCustomer();
 
-        $card = $user->addPaymentMethod(Arr::except($this->card(), 'cvc') + ['cardAlias' => 'Live test']);
+        $threeds = $user->pay(5000, ['card' => $this->card(self::CARD_SUCCESS), 'save_card' => true]);
+        $this->assertStringContainsStringIgnoringCase('<form', $threeds->toResponse(request())->getContent());
 
-        $this->assertNotEmpty($user->fresh()->iyzico_card_user_key);
-        $this->assertSame('0008', $user->fresh()->pm_last_four);
-
-        $user = $user->fresh();
-        $this->assertTrue($user->paymentMethods()->contains(fn ($stored) => $stored->token() === $card->token()));
-
-        $payment = $user->charge(5000);
-        $this->assertTrue($payment->isSucceeded());
-
-        $user->deletePaymentMethod($card);
-
-        $this->assertFalse($user->fresh()->paymentMethods()->contains(fn ($stored) => $stored->token() === $card->token()));
+        $hosted = $user->pay(5000, ['description' => 'Hosted page']);
+        $this->assertStringStartsWith('https://', $hosted->url());
     }
 }

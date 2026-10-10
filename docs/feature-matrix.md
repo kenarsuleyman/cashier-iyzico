@@ -146,3 +146,41 @@ Tested from a real browser against a deployed test app:
   - `subscription.order.success`, which is also sent for the **first** charge of a subscription, not only renewals.
 - **Upgrade with NOW** starts a new billing period and charges the full new plan price immediately, with no proration. `swap()` now refreshes the period from iyzico.
 - **New subscriptions** are synced once after creation, so `current_period_ends_at` is set immediately.
+
+## Sandbox checks for the cashier-core engine (2026-10-11)
+
+- **The first payment can save the card.** `registerCard=1` on a NON3D `/payment/auth` returns `cardUserKey` and `cardToken`.
+- **Lookup by our own key works.** `/payment/detail` with `paymentConversationId` returns:
+  - a successful payment: `status=success`, `paymentStatus=SUCCESS`;
+  - a declined payment: `status=failure`, `paymentStatus=FAILURE`, with the bank error code (e.g. 10051);
+  - a key that was never sent: `errorCode 5087`, "Üye işyerine ait ödeme kaydı bulunamadı". The engine treats that as not found.
+- **Renewals can be flagged.** A saved-card charge with `paymentGroup=SUBSCRIPTION` works.
+- ⚠️ **iyzico does NOT reject a reused `conversationId`.** Sending the same request twice charged the card twice (two `paymentId`s). The engine must never resend an attempt whose outcome is unknown: it looks the payment up first, then retries with a **new** key.
+
+## Architecture change (2026-10-11): cashier-core engine, iyzico as a driver
+
+**The decision.** We no longer use iyzico's subscription API. Its limits rule out a Cashier-grade API:
+- one plan per subscription;
+- no proration;
+- upgrades only within the same product and interval;
+- a new reference after every upgrade;
+- no resume after cancel;
+- only 2 webhooks.
+
+**The new design.** Subscriptions, invoices, proration, coupons, dunning and receipts are handled by **cashier-core**, a gateway-agnostic engine (`../cashier-core`). This package is now a driver that:
+- stores cards (`/cardstorage`);
+- charges them without 3DS for renewals (`/payment/auth`, `paymentGroup=SUBSCRIPTION`);
+- runs 3DS and checkout-form payments;
+- handles refunds (`/v2/payment/refund`);
+- reconciles payments by `conversationId` (`/payment/detail`);
+- verifies webhooks.
+
+**What this changes in the matrix above.** Everything marked ❌ or 🟡 because of iyzico's subscription API (proration, quantities, multiple prices, trial overrides, anchors, resume, coupons, invoices) is now provided by cashier-core.
+
+**Verified in the sandbox:** the live suite (5 tests) passes:
+- card storage;
+- a charge with signature verification;
+- lookup by conversationId, including the not-found case;
+- a partial refund and a soft decline;
+- 3DS and checkout-form initialization;
+- a subscription created, then upgraded with `swapAndInvoice` (a prorated charge), then renewed by `cashier:bill` with the saved card.

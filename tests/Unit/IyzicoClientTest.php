@@ -2,7 +2,6 @@
 
 namespace CashierIyzico\Tests\Unit;
 
-use CashierIyzico\Cashier;
 use CashierIyzico\Exceptions\IyzicoApiException;
 use CashierIyzico\Tests\TestCase;
 use Illuminate\Http\Client\Request;
@@ -14,7 +13,7 @@ class IyzicoClientTest extends TestCase
     {
         Http::fake(['*' => Http::response(['status' => 'success', 'binNumber' => '554960'])]);
 
-        Cashier::iyzico()->post('/payment/bin/check', ['binNumber' => '554960']);
+        $this->client()->post('/payment/bin/check', ['binNumber' => '554960']);
 
         Http::assertSent(function (Request $request) {
             $this->assertSame('https://sandbox-api.iyzipay.com/payment/bin/check', $request->url());
@@ -41,7 +40,7 @@ class IyzicoClientTest extends TestCase
     {
         Http::fake(['*' => Http::response(['status' => 'success', 'data' => []])]);
 
-        Cashier::iyzico()->get('/v2/subscription/products', ['page' => 2, 'count' => 10]);
+        $this->client()->get('/v2/subscription/products', ['page' => 2, 'count' => 10]);
 
         Http::assertSent(function (Request $request) {
             $this->assertSame('GET', $request->method());
@@ -67,7 +66,7 @@ class IyzicoClientTest extends TestCase
         ])]);
 
         try {
-            Cashier::iyzico()->post('/payment/auth', ['price' => '1']);
+            $this->client()->post('/payment/auth', ['price' => '1']);
             $this->fail('Expected exception.');
         } catch (IyzicoApiException $e) {
             $this->assertSame('10051', $e->errorCode);
@@ -82,6 +81,6 @@ class IyzicoClientTest extends TestCase
 
         $this->expectException(IyzicoApiException::class);
 
-        Cashier::iyzico()->get('/v2/subscription/products');
+        $this->client()->get('/v2/subscription/products');
     }
 }

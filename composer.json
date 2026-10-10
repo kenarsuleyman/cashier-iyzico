@@ -1,29 +1,27 @@
 {
     "name": "cashier-iyzico/cashier-iyzico",
-    "description": "Laravel Cashier-style subscription billing and payments for iyzico (iyzipay).",
-    "keywords": ["laravel", "iyzico", "iyzipay", "billing", "subscriptions", "cashier"],
+    "description": "iyzico payment gateway driver for cashier-core (Laravel Cashier-style subscription billing).",
+    "keywords": [
+        "laravel",
+        "iyzico",
+        "iyzipay",
+        "billing",
+        "subscriptions",
+        "cashier"
+    ],
     "license": "MIT",
     "type": "library",
     "require": {
         "php": "^8.3",
         "ext-json": "*",
-        "illuminate/console": "^12.0|^13.0",
-        "illuminate/contracts": "^12.0|^13.0",
-        "illuminate/database": "^12.0|^13.0",
-        "illuminate/http": "^12.0|^13.0",
-        "illuminate/routing": "^12.0|^13.0",
-        "illuminate/support": "^12.0|^13.0",
-        "illuminate/view": "^12.0|^13.0",
+        "cashier-core/cashier-core": "dev-main",
         "guzzlehttp/guzzle": "^7.8|^8.0",
-        "moneyphp/money": "^4.0",
-        "nesbot/carbon": "^3.0"
+        "illuminate/http": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0"
     },
     "require-dev": {
         "orchestra/testbench": "^10.0|^11.0",
         "phpunit/phpunit": "^11.0|^12.0"
-    },
-    "suggest": {
-        "ext-intl": "Allows for more locales besides the default \"en\" when formatting money values."
     },
     "autoload": {
         "psr-4": {
@@ -38,13 +36,22 @@
     "extra": {
         "laravel": {
             "providers": [
-                "CashierIyzico\\CashierServiceProvider"
+                "CashierIyzico\\IyzicoServiceProvider"
             ]
         }
     },
     "config": {
         "sort-packages": true
     },
-    "minimum-stability": "stable",
-    "prefer-stable": true
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../cashier-core",
+            "options": {
+                "symlink": true
+            }
+        }
+    ]
 }

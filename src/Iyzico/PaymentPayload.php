@@ -2,96 +2,86 @@
 
 namespace CashierIyzico\Iyzico;
 
-use CashierIyzico\Cashier;
-use InvalidArgumentException;
+use CashierCore\Gateway\Data\Address;
+use CashierCore\Gateway\Data\CustomerProfile;
+use CashierCore\Gateway\Data\LineItem;
+use CashierCore\Gateway\Data\Money;
+use Illuminate\Support\Str;
 
 /**
- * Builds the common request body for /payment/auth, /payment/3dsecure/initialize
- * and the checkout form initialize endpoint.
+ * Builds iyzico request bodies (buyer, addresses, basket) from cashier-core data.
  *
- * Amounts are given in minor units and converted to iyzico decimals.
+ * @see .reference/iyzico-docs/tr/odeme-metotlari/api/non-3ds/non-3ds-entegrasyonu/odeme-olusturma.md
  */
 class PaymentPayload
 {
     /**
-     * @param  int  $amount  Basket total in minor units ("price").
-     * @param  array  $buyer  iyzico "buyer" object.
-     * @param  array|null  $billingAddress  iyzico "billingAddress" object.
-     * @param  array  $options  conversationId, currency, installment, paidPrice, basketId, paymentGroup,
-     *                          paymentChannel, description, category, itemType, basketItems, shippingAddress
+     * Common body for /payment/auth, /payment/3dsecure/initialize and the checkout form.
+     *
+     * @param  list<LineItem>  $items
      */
-    public static function make(int $amount, array $buyer, ?array $billingAddress, array $options = []): array
+    public static function make(Money $amount, CustomerProfile $customer, array $items, string $conversationId, bool $recurring, int $installments = 1): array
     {
-        if ($amount <= 0) {
-            throw new InvalidArgumentException('The charge amount must be greater than zero.');
-        }
+        $billing = self::address($customer->billingAddress, $customer->fullName());
 
-        if (empty($billingAddress)) {
-            throw new InvalidArgumentException('iyzico requires a billing address for payments.');
-        }
-
-        $basketItems = static::basketItems($amount, $options);
-
-        $payload = [
-            'conversationId' => $options['conversationId'] ?? Cashier::conversationId(),
-            'price' => Cashier::toDecimal($amount),
-            'paidPrice' => Cashier::toDecimal($options['paidPrice'] ?? $amount),
-            'currency' => strtoupper($options['currency'] ?? config('cashier.currency')),
-            'installment' => (int) ($options['installment'] ?? 1),
-            'basketId' => (string) ($options['basketId'] ?? 'B'.substr(md5(uniqid('', true)), 0, 12)),
-            'paymentChannel' => $options['paymentChannel'] ?? 'WEB',
-            'paymentGroup' => $options['paymentGroup'] ?? 'PRODUCT',
-            'buyer' => $buyer,
-            'billingAddress' => $billingAddress,
-            'shippingAddress' => $options['shippingAddress'] ?? $billingAddress,
-            'basketItems' => $basketItems,
+        return [
+            'conversationId' => $conversationId,
+            'price' => $amount->toDecimalString(),
+            'paidPrice' => $amount->toDecimalString(),
+            'currency' => $amount->currency,
+            'installment' => $installments,
+            'basketId' => self::basketId($conversationId),
+            'paymentChannel' => 'WEB',
+            'paymentGroup' => $recurring ? 'SUBSCRIPTION' : 'PRODUCT',
+            'buyer' => self::buyer($customer),
+            'billingAddress' => $billing,
+            'shippingAddress' => $customer->shippingAddress ? self::address($customer->shippingAddress, $customer->fullName()) : $billing,
+            'basketItems' => array_map(fn (LineItem $item) => [
+                'id' => Str::limit($item->id, 50, ''),
+                'name' => Str::limit($item->name, 100, ''),
+                'category1' => $item->category,
+                'itemType' => $item->physical ? 'PHYSICAL' : 'VIRTUAL',
+                'price' => $item->amount->toDecimalString(),
+            ], $items),
         ];
-
-        foreach (['callbackUrl', 'enabledInstallments', 'paymentSource'] as $key) {
-            if (isset($options[$key])) {
-                $payload[$key] = $options[$key];
-            }
-        }
-
-        return $payload;
     }
 
     /**
-     * Build the basket. iyzico requires the item prices to add up to "price".
+     * Deterministic basket id: 3DS completion must resend the same value as the initialization.
      */
-    protected static function basketItems(int $amount, array $options): array
+    public static function basketId(string $conversationId): string
     {
-        if (! empty($options['basketItems'])) {
-            $total = 0;
+        return 'B'.substr(hash('sha256', $conversationId), 0, 20);
+    }
 
-            $items = array_map(function (array $item) use (&$total) {
-                $total += (int) $item['price'];
+    public static function buyer(CustomerProfile $customer): array
+    {
+        $address = $customer->billingAddress;
 
-                return array_filter([
-                    'id' => (string) $item['id'],
-                    'name' => $item['name'],
-                    'category1' => $item['category1'] ?? $item['category'] ?? 'General',
-                    'category2' => $item['category2'] ?? null,
-                    'itemType' => $item['itemType'] ?? 'VIRTUAL',
-                    'price' => Cashier::toDecimal((int) $item['price']),
-                    'subMerchantKey' => $item['subMerchantKey'] ?? null,
-                    'subMerchantPrice' => isset($item['subMerchantPrice']) ? Cashier::toDecimal((int) $item['subMerchantPrice']) : null,
-                ], fn ($value) => ! is_null($value));
-            }, $options['basketItems']);
+        return array_filter([
+            'id' => Str::limit($customer->billableKey, 50, ''),
+            'name' => $customer->firstName,
+            'surname' => $customer->lastName,
+            'identityNumber' => $customer->identityNumber ?: config('cashier-iyzico.default_identity_number'),
+            'email' => $customer->email,
+            'gsmNumber' => $customer->phone,
+            'registrationAddress' => $address->line1,
+            'city' => $address->city,
+            'country' => $address->country,
+            'zipCode' => $address->zipCode,
+            'ip' => $customer->ip,
+            'registrationDate' => $customer->registeredAt?->format('Y-m-d H:i:s'),
+        ], fn ($value) => $value !== null && $value !== '');
+    }
 
-            if ($total !== $amount) {
-                throw new InvalidArgumentException("The basket item prices ({$total}) must add up to the charge amount ({$amount}).");
-            }
-
-            return $items;
-        }
-
-        return [[
-            'id' => (string) ($options['itemId'] ?? 'ITEM-1'),
-            'name' => $options['description'] ?? config('app.name', 'Payment'),
-            'category1' => $options['category'] ?? 'General',
-            'itemType' => $options['itemType'] ?? 'VIRTUAL',
-            'price' => Cashier::toDecimal($amount),
-        ]];
+    public static function address(Address $address, string $fallbackName): array
+    {
+        return array_filter([
+            'contactName' => $address->contactName ?: $fallbackName,
+            'address' => trim($address->line1.' '.($address->line2 ?? '')),
+            'city' => $address->city,
+            'country' => $address->country,
+            'zipCode' => $address->zipCode,
+        ], fn ($value) => $value !== null && $value !== '');
     }
 }

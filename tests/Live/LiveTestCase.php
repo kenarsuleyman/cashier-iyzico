@@ -41,11 +41,15 @@ abstract class LiveTestCase extends TestCase
         parent::defineEnvironment($app);
 
         $app['config']->set('app.url', 'https://cashier-iyzico.test');
-        $app['config']->set('cashier.api_key', static::apiKey());
-        $app['config']->set('cashier.secret_key', static::secretKey());
-        $app['config']->set('cashier.merchant_id', static::env('IYZICO_SANDBOX_MERCHANT_ID'));
-        $app['config']->set('cashier.base_url', 'https://sandbox-api.iyzipay.com');
-        $app['config']->set('cashier.verify_response_signatures', true);
+        $app['config']->set('cashier-iyzico.api_key', static::apiKey());
+        $app['config']->set('cashier-iyzico.secret_key', static::secretKey());
+        $app['config']->set('cashier-iyzico.merchant_id', static::env('IYZICO_SANDBOX_MERCHANT_ID'));
+        $app['config']->set('cashier-iyzico.base_url', 'https://sandbox-api.iyzipay.com');
+        $app['config']->set('cashier-iyzico.verify_response_signatures', true);
+        $app['config']->set('cashier-prices', [
+            'basic-monthly' => ['product' => 'basic', 'name' => 'Basic', 'amount' => 10050, 'currency' => 'TRY', 'interval' => 'month'],
+            'pro-monthly' => ['product' => 'pro', 'name' => 'Pro', 'amount' => 30000, 'currency' => 'TRY', 'interval' => 'month'],
+        ]);
     }
 
     protected static function apiKey(): ?string
@@ -66,7 +70,7 @@ abstract class LiveTestCase extends TestCase
     }
 
     /**
-     * Create a customer with a unique email and GSM number (iyzico keys subscription customers on them).
+     * Create a customer with a unique email and GSM number.
      */
     protected function createLiveCustomer(array $attributes = []): User
     {
@@ -76,16 +80,5 @@ abstract class LiveTestCase extends TestCase
             'email' => "cashier-iyzico+{$suffix}@example.com",
             'phone' => '+90535'.random_int(1000000, 9999999),
         ], $attributes));
-    }
-
-    protected function card(string $number = self::CARD_SUCCESS): array
-    {
-        return [
-            'cardHolderName' => 'Ahmet Yilmaz',
-            'cardNumber' => $number,
-            'expireMonth' => '12',
-            'expireYear' => (string) (now()->year + 3),
-            'cvc' => '123',
-        ];
     }
 }

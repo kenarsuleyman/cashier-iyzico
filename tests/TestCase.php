@@ -2,10 +2,14 @@
 
 namespace CashierIyzico\Tests;
 
-use CashierIyzico\Cashier;
-use CashierIyzico\CashierServiceProvider;
+use CashierCore\CashierServiceProvider;
+use CashierCore\Gateway\Data\CardData;
+use CashierIyzico\IyzicoServiceProvider;
+use CashierIyzico\Iyzico\IyzicoClient;
+use CashierIyzico\Iyzico\Signature;
 use CashierIyzico\Tests\Fixtures\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Orchestra\Testbench\TestCase as OrchestraTestCase;
 
 abstract class TestCase extends OrchestraTestCase
@@ -14,25 +18,36 @@ abstract class TestCase extends OrchestraTestCase
 
     protected function getPackageProviders($app): array
     {
-        return [CashierServiceProvider::class];
+        return [CashierServiceProvider::class, IyzicoServiceProvider::class];
     }
 
     protected function defineEnvironment($app): void
     {
         $app['config']->set('database.default', 'testing');
         $app['config']->set('cache.default', 'array');
-        $app['config']->set('cashier.api_key', 'sandbox-api-key');
-        $app['config']->set('cashier.secret_key', 'sandbox-secret-key');
-        $app['config']->set('cashier.base_url', 'https://sandbox-api.iyzipay.com');
-        $app['config']->set('cashier.merchant_id', '3404590');
-
-        Cashier::useCustomerModel(User::class);
+        $app['config']->set('app.url', 'https://shop.test');
+        $app['config']->set('app.key', 'base64:2fl+Ktvkfl+Fuz4Qp/A75G2RTiWVA/ZoKZvp6fiiM10=');
+        $app['config']->set('cashier.gateway', 'iyzico');
+        $app['config']->set('cashier-iyzico.api_key', 'sandbox-api-key');
+        $app['config']->set('cashier-iyzico.secret_key', 'sandbox-secret-key');
+        $app['config']->set('cashier-iyzico.base_url', 'https://sandbox-api.iyzipay.com');
+        $app['config']->set('cashier-iyzico.merchant_id', '3404590');
+        $app['config']->set('cashier-prices', [
+            'basic-monthly' => ['product' => 'basic', 'name' => 'Basic', 'amount' => 10050, 'currency' => 'TRY', 'interval' => 'month'],
+        ]);
     }
 
     protected function defineDatabaseMigrations(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/database/migrations');
-        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->loadMigrationsFrom(__DIR__.'/../vendor/cashier-core/cashier-core/database/migrations');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
     }
 
     protected function createCustomer(array $attributes = []): User
@@ -42,8 +57,21 @@ abstract class TestCase extends OrchestraTestCase
             'email' => 'ahmet@example.com',
             'phone' => '+905350000000',
             'identity_number' => '74300864791',
-            'password' => 'secret',
+            'address' => 'Altunizade Mah. No: 3',
+            'city' => 'Istanbul',
+            'country' => 'Turkey',
+            'zip_code' => '34742',
         ], $attributes));
+    }
+
+    protected function card(string $number = '5528790000000008'): CardData
+    {
+        return new CardData($number, 'Ahmet Yilmaz', '12', (string) (now()->year + 3), '123');
+    }
+
+    protected function client(): IyzicoClient
+    {
+        return app(IyzicoClient::class);
     }
 
     /**
@@ -51,7 +79,7 @@ abstract class TestCase extends OrchestraTestCase
      */
     protected function signed(array $response, array $fields): array
     {
-        $response['signature'] = Cashier::signature()->forResponse($response, $fields);
+        $response['signature'] = app(Signature::class)->forResponse($response, $fields);
 
         return $response;
     }
