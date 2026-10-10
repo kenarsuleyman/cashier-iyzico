@@ -179,6 +179,9 @@ class SubscriptionBuilder
 
         $subscription->save();
 
+        // The initialize response has no billing periods; fetch them so current_period_ends_at is set right away.
+        rescue(fn () => $subscription->syncIyzicoStatus(), report: false);
+
         if ($this->owner->onGenericTrial()) {
             $this->owner->forceFill(['trial_ends_at' => null])->save();
         }

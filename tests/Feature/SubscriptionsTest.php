@@ -99,7 +99,10 @@ class SubscriptionsTest extends TestCase
     public function test_subscriptions_can_be_created_with_a_card(): void
     {
         Event::fake([SubscriptionCreated::class]);
-        Http::fake(['*/v2/subscription/initialize' => Http::response($this->initializeResponse())]);
+        Http::fake([
+            '*/v2/subscription/initialize' => Http::response($this->initializeResponse()),
+            '*/v2/subscription/subscriptions/sub-ref-1' => Http::response($this->detailsResponse()),
+        ]);
 
         $user = $this->createCustomer();
 
@@ -107,6 +110,8 @@ class SubscriptionsTest extends TestCase
 
         $this->assertSame('sub-ref-1', $subscription->iyzico_id);
         $this->assertSame(SubscriptionStatus::ACTIVE, $subscription->iyzico_status);
+        // The billing period is fetched right after creation.
+        $this->assertSame('2026-11-01', $subscription->current_period_ends_at->toDateString());
         $this->assertSame('customer-ref-1', $user->fresh()->iyzico_id);
         $this->assertSame('0008', $user->fresh()->pm_last_four);
 
@@ -121,6 +126,10 @@ class SubscriptionsTest extends TestCase
         Event::assertDispatched(SubscriptionCreated::class);
 
         Http::assertSent(function (Request $request) {
+            if (! str_ends_with($request->url(), '/v2/subscription/initialize')) {
+                return false;
+            }
+
             $this->assertSame('plan-monthly', $request['pricingPlanReferenceCode']);
             $this->assertSame('ACTIVE', $request['subscriptionInitialStatus']);
             $this->assertSame('Ahmet', $request['customer']['name']);
@@ -187,7 +196,8 @@ class SubscriptionsTest extends TestCase
         $this->assertSame('sub-ref-2', $subscription->iyzico_id);
         $this->assertSame('addon', $subscription->type);
 
-        Http::assertSent(fn (Request $request) => $request['customerReferenceCode'] === 'customer-ref-1'
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/initialize/with-customer')
+            && $request['customerReferenceCode'] === 'customer-ref-1'
             && $request['subscriptionInitialStatus'] === 'PENDING');
     }
 
@@ -353,6 +363,7 @@ class SubscriptionsTest extends TestCase
             '*/v2/subscription/initialize' => Http::response($this->initializeResponse()),
             '*/v2/subscription/operation/retry' => Http::response(['status' => 'success']),
             '*/v2/subscription/subscriptions/sub-ref-1' => Http::sequence()
+                ->push($this->detailsResponse())
                 ->push($this->detailsResponse(['subscriptionStatus' => 'UNPAID', 'orders' => [[
                     'referenceCode' => 'order-failed',
                     'startPeriod' => Carbon::parse('2026-10-01')->getTimestampMs(),

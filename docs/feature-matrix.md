@@ -130,3 +130,19 @@ All 15 live tests pass (`--group live`). What the sandbox showed, compared with 
 - **Plan upgrade.** It returns a new subscription `referenceCode`, as documented.
 - **Order statuses.** Besides `WAITING`, `SUCCESS` and `FAILED`, orders can be `SUBSCRIPTION_CANCELED`.
 - **Timestamps.** Subscription and order timestamps are epoch milliseconds.
+
+## Verified end to end on the test server (2026-10-11)
+
+Tested from a real browser against a deployed test app:
+
+- **Hosted pages and callbacks all work.**
+  - 3DS: mock bank page, then the callback. The callback carries a `signature`, which Cashier verifies; then `/payment/v2/3dsecure/auth`.
+  - Payment checkout form, subscription checkout form and card update form: each callback is handled and the matching event fires.
+- **Webhooks are not signed unless iyzico enables it.** Without V3 enabled, iyzico sends `X-Iyz-Signature: ""` (empty) and no V3 header, so Cashier rejects the webhooks (403). The README tells users to contact entegrasyon@iyzico.com.
+- **Webhook event types seen:**
+  - `API_AUTH`, for non-3DS charges, including declines with `status: FAILURE`.
+  - `THREE_DS_CALLBACK` and `THREE_DS_AUTH`.
+  - `CHECKOUT_FORM_AUTH`, for payment and subscription checkout forms and for the card-update validation charge.
+  - `subscription.order.success`, which is also sent for the **first** charge of a subscription, not only renewals.
+- **Upgrade with NOW** starts a new billing period and charges the full new plan price immediately, with no proration. `swap()` now refreshes the period from iyzico.
+- **New subscriptions** are synced once after creation, so `current_period_ends_at` is set immediately.
