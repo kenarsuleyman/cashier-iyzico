@@ -2,7 +2,7 @@
 
 namespace CashierIyzico\Tests\Unit;
 
-use CashierIyzico\Iyzico\Signature;
+use CashierIyzico\Api\Signature;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

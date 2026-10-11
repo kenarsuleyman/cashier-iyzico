@@ -3,9 +3,6 @@
 namespace CashierIyzico;
 
 use CashierCore\Cashier;
-use CashierIyzico\Iyzico\IyzicoClient;
-use CashierIyzico\Iyzico\Signature;
-use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\ServiceProvider;
 
 class IyzicoServiceProvider extends ServiceProvider
@@ -14,31 +11,15 @@ class IyzicoServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/cashier-iyzico.php', 'cashier-iyzico');
 
-        $this->app->bind(IyzicoClient::class, function ($app) {
-            $config = $app['config']['cashier-iyzico'];
-
-            return new IyzicoClient(
-                $app->make(HttpFactory::class),
-                (string) $config['api_key'],
-                (string) $config['secret_key'],
-                (string) $config['base_url'],
-                [
-                    'locale' => $config['locale'] ?? null,
-                    'timeout' => $config['http']['timeout'] ?? 30,
-                    'connect_timeout' => $config['http']['connect_timeout'] ?? 10,
-                    'logger' => $config['logger'] ?? null,
-                ],
-            );
-        });
-
-        $this->app->bind(Signature::class, fn ($app) => new Signature((string) $app['config']['cashier-iyzico.secret_key']));
-
-        $this->app->bind(IyzicoGateway::class, fn ($app) => new IyzicoGateway($app->make(IyzicoClient::class), $app->make(Signature::class)));
+        // The default connection; others resolve through Cashier::gateway('iyzico:name') / Iyzico::gateway('name').
+        $this->app->bind(IyzicoGateway::class, fn ($app) => IyzicoGateway::make(IyzicoConfig::fromConfig($app['config']['cashier-iyzico'])));
     }
 
     public function boot(): void
     {
-        Cashier::extend('iyzico', fn ($app) => $app->make(IyzicoGateway::class));
+        Cashier::extend('iyzico', fn ($app, ?string $connection = null) => $connection === null
+            ? $app->make(IyzicoGateway::class)
+            : IyzicoGateway::make(IyzicoConfig::fromConfig($app['config']['cashier-iyzico'], $connection)));
 
         if ($this->app->runningInConsole()) {
             $this->publishes([

@@ -7,16 +7,21 @@ return [
     | iyzico API Keys
     |--------------------------------------------------------------------------
     |
-    | Sandbox keys start with "sandbox-" and must be used with the sandbox URL.
-    | Set CASHIER_GATEWAY=iyzico to make iyzico the default cashier-core gateway.
+    | IYZICO_SANDBOX=true uses https://sandbox-api.iyzipay.com; sandbox keys start
+    | with "sandbox-" and only work there. Set CASHIER_GATEWAY=iyzico to make
+    | iyzico the default cashier-core gateway. Configuration is validated when the
+    | gateway is first used; run "php artisan cashier:doctor" to check it.
     |
     */
+
+    'sandbox' => env('IYZICO_SANDBOX', false),
 
     'api_key' => env('IYZICO_API_KEY'),
 
     'secret_key' => env('IYZICO_SECRET_KEY'),
 
-    'base_url' => env('IYZICO_BASE_URL', 'https://sandbox-api.iyzipay.com'),
+    // Leave empty: the sandbox or live host is picked from "sandbox".
+    'base_url' => env('IYZICO_BASE_URL'),
 
     /*
     |--------------------------------------------------------------------------
@@ -66,6 +71,26 @@ return [
         'connect_timeout' => env('IYZICO_HTTP_CONNECT_TIMEOUT', 10),
     ],
 
-    'logger' => env('IYZICO_LOGGER'),
+    /*
+    |--------------------------------------------------------------------------
+    | Connections (several merchant accounts)
+    |--------------------------------------------------------------------------
+    |
+    | Each connection overrides the settings above. Use it as "iyzico:name":
+    |
+    |     $user->newSubscription('default', 'pro')->gateway('iyzico:marketplace')->create($method);
+    |     Iyzico::gateway('marketplace')->installmentOptions(...);
+    |
+    | API calls are logged through cashier-core: set CASHIER_LOGGER to a log channel.
+    |
+    */
+
+    'connections' => [
+        // 'marketplace' => [
+        //     'api_key' => env('IYZICO_MARKETPLACE_API_KEY'),
+        //     'secret_key' => env('IYZICO_MARKETPLACE_SECRET_KEY'),
+        //     'merchant_id' => env('IYZICO_MARKETPLACE_MERCHANT_ID'),
+        // ],
+    ],
 
 ];

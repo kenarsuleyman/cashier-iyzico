@@ -41,6 +41,7 @@ abstract class LiveTestCase extends TestCase
         parent::defineEnvironment($app);
 
         $app['config']->set('app.url', 'https://cashier-iyzico.test');
+        $app['config']->set('cashier-iyzico.sandbox', true);
         $app['config']->set('cashier-iyzico.api_key', static::apiKey());
         $app['config']->set('cashier-iyzico.secret_key', static::secretKey());
         $app['config']->set('cashier-iyzico.merchant_id', static::env('IYZICO_SANDBOX_MERCHANT_ID'));

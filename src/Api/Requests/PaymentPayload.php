@@ -1,11 +1,12 @@
 <?php
 
-namespace CashierIyzico\Iyzico;
+namespace CashierIyzico\Api\Requests;
 
 use CashierCore\Gateway\Data\Address;
 use CashierCore\Gateway\Data\CustomerProfile;
 use CashierCore\Gateway\Data\LineItem;
 use CashierCore\Gateway\Data\Money;
+use CashierIyzico\IyzicoConfig;
 use Illuminate\Support\Str;
 
 /**
@@ -13,16 +14,20 @@ use Illuminate\Support\Str;
  *
  * @see .reference/iyzico-docs/tr/odeme-metotlari/api/non-3ds/non-3ds-entegrasyonu/odeme-olusturma.md
  */
-class PaymentPayload
+final class PaymentPayload
 {
+    public function __construct(private IyzicoConfig $config)
+    {
+    }
+
     /**
      * Common body for /payment/auth, /payment/3dsecure/initialize and the checkout form.
      *
      * @param  list<LineItem>  $items
      */
-    public static function make(Money $amount, CustomerProfile $customer, array $items, string $conversationId, bool $recurring, int $installments = 1): array
+    public function make(Money $amount, CustomerProfile $customer, array $items, string $conversationId, bool $recurring, int $installments = 1): array
     {
-        $billing = self::address($customer->billingAddress, $customer->fullName());
+        $billing = $this->address($customer->billingAddress, $customer->fullName());
 
         return [
             'conversationId' => $conversationId,
@@ -33,9 +38,9 @@ class PaymentPayload
             'basketId' => self::basketId($conversationId),
             'paymentChannel' => 'WEB',
             'paymentGroup' => $recurring ? 'SUBSCRIPTION' : 'PRODUCT',
-            'buyer' => self::buyer($customer),
+            'buyer' => $this->buyer($customer),
             'billingAddress' => $billing,
-            'shippingAddress' => $customer->shippingAddress ? self::address($customer->shippingAddress, $customer->fullName()) : $billing,
+            'shippingAddress' => $customer->shippingAddress ? $this->address($customer->shippingAddress, $customer->fullName()) : $billing,
             'basketItems' => array_map(fn (LineItem $item) => [
                 'id' => Str::limit($item->id, 50, ''),
                 'name' => Str::limit($item->name, 100, ''),
@@ -54,7 +59,7 @@ class PaymentPayload
         return 'B'.substr(hash('sha256', $conversationId), 0, 20);
     }
 
-    public static function buyer(CustomerProfile $customer): array
+    public function buyer(CustomerProfile $customer): array
     {
         $address = $customer->billingAddress;
 
@@ -62,7 +67,7 @@ class PaymentPayload
             'id' => Str::limit($customer->billableKey, 50, ''),
             'name' => $customer->firstName,
             'surname' => $customer->lastName,
-            'identityNumber' => $customer->identityNumber ?: config('cashier-iyzico.default_identity_number'),
+            'identityNumber' => $customer->identityNumber ?: $this->config->defaultIdentityNumber,
             'email' => $customer->email,
             'gsmNumber' => $customer->phone,
             'registrationAddress' => $address->line1,
@@ -74,7 +79,7 @@ class PaymentPayload
         ], fn ($value) => $value !== null && $value !== '');
     }
 
-    public static function address(Address $address, string $fallbackName): array
+    public function address(Address $address, string $fallbackName): array
     {
         return array_filter([
             'contactName' => $address->contactName ?: $fallbackName,

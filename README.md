@@ -18,11 +18,16 @@ php artisan migrate
 
 ```dotenv
 CASHIER_GATEWAY=iyzico
+IYZICO_SANDBOX=true                 # false (default) in production
 IYZICO_API_KEY=sandbox-...
 IYZICO_SECRET_KEY=sandbox-...
-IYZICO_BASE_URL=https://sandbox-api.iyzipay.com   # https://api.iyzipay.com in production
-IYZICO_MERCHANT_ID=1234567                         # needed to verify webhooks
+IYZICO_MERCHANT_ID=1234567          # needed to verify webhooks
 ```
+
+- **Host:** it is picked from `IYZICO_SANDBOX`.
+- **Validation:** the configuration is checked when the gateway is first used. Missing keys, or sandbox keys while not in sandbox (and the reverse), throw `GatewayMisconfigured`.
+- **Health check:** `php artisan cashier:doctor` checks the configuration and the API keys against the API.
+- **Logging:** set `CASHIER_LOGGER` to a log channel to log every API call, with the card number masked.
 
 Then follow the cashier-core README: add the `Billable` trait, define prices in `config/cashier-prices.php`, and schedule `cashier:bill`.
 
@@ -56,16 +61,40 @@ Then follow the cashier-core README: add the `Billable` trait, define prices in 
 - **Authentication** (`10217`): the customer must complete 3DS.
 - **Soft** (everything else, e.g. `10051`): retried on the dunning schedule.
 
+## Several merchant accounts
+
+Add connections to `config/cashier-iyzico.php`. Each one overrides the default settings, for example `'marketplace' => ['api_key' => …, 'secret_key' => …, 'merchant_id' => …]`.
+
+Then use the gateway name `iyzico:marketplace`, for example `->gateway('iyzico:marketplace')` on a subscription, or the `gateway` payment option. Cards (`cardUserKey`), payments and renewals stay on that account.
+
 ## Extras
 
+`Iyzico::gateway()` returns the typed driver (`IyzicoGateway`), so its extras are autocompleted. Pass a connection name for another account.
+
 ```php
-use CashierCore\Cashier;
+use CashierIyzico\Iyzico;
 use CashierCore\Gateway\Data\Money;
 
-$gateway = Cashier::gateway('iyzico');
+$gateway = Iyzico::gateway();
 $gateway->installmentOptions(Money::of(10000, 'TRY'), '55287900'); // taksit
 $gateway->binCheck('55287900');
 ```
+
+## Code layout
+
+| Path | Purpose |
+|---|---|
+| `IyzicoGateway` | Implements the cashier-core contract and delegates to the operations |
+| `IyzicoConfig` | Validated settings of one connection |
+| `Operations/Cards` | Card storage (`cardUserKey` + `cardToken`) |
+| `Operations/Payments` | Stored-card charges, refunds, `/payment/detail` lookups, response signatures |
+| `Operations/OnSessionPayments` | 3D Secure v2 and the checkout form. The flow, the checkout token and a card stored before 3DS are kept in the payment's `gateway_state` |
+| `Operations/Webhooks` | X-IYZ-SIGNATURE-V3 verification and event mapping |
+| `Operations/Health` | `cashier:doctor` checks |
+| `Api/IyzicoClient`, `Api/Signature` | IYZWSv2 transport, response, callback and webhook HMACs |
+| `Api/Responses/IyzicoResponse` | Typed response (`failed()`, `isDecline()`, `outcomeUnknown()`, `errorCode()`…) |
+| `Api/Requests/PaymentPayload` | Buyer, addresses and basket |
+| `Mapping/ResultMapper` | Responses to `ChargeResult` / `CardToken`, including the decline classification |
 
 ## Testing
 

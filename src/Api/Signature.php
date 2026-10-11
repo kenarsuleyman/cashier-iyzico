@@ -1,6 +1,6 @@
 <?php
 
-namespace CashierIyzico\Iyzico;
+namespace CashierIyzico\Api;
 
 /**
  * Signature helpers for iyzico responses, 3DS callbacks and webhooks.

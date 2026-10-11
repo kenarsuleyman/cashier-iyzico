@@ -9,8 +9,8 @@ use CashierCore\Enums\SubscriptionStatus;
 use CashierCore\Exceptions\IncompletePayment;
 use CashierCore\Exceptions\InvalidGatewayRequest;
 use CashierCore\Models\Payment;
-use CashierIyzico\Iyzico\PaymentPayload;
-use CashierIyzico\Iyzico\Signature;
+use CashierIyzico\Api\Requests\PaymentPayload;
+use CashierIyzico\Api\Signature;
 use CashierIyzico\Tests\TestCase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
@@ -216,7 +216,7 @@ class IyzicoGatewayTest extends TestCase
 
         // The bank posts back to the callback.
         $callback = ['status' => 'success', 'paymentId' => '555', 'conversationData' => '', 'conversationId' => $payment->idempotency_key, 'mdStatus' => '1'];
-        $callback['signature'] = app(Signature::class)->forResponse($callback, Signature::THREEDS_CALLBACK);
+        $callback['signature'] = $this->signature()->forResponse($callback, Signature::THREEDS_CALLBACK);
 
         $this->post(route('cashier.callback', ['iyzico', $payment->id]), $callback)->assertRedirect();
 
@@ -254,7 +254,7 @@ class IyzicoGatewayTest extends TestCase
         $payment = $user->pay(5000, ['card' => $this->card(), 'save_card' => true])->payment();
 
         $callback = ['status' => 'failure', 'paymentId' => '555', 'conversationData' => '', 'conversationId' => $payment->idempotency_key, 'mdStatus' => '0'];
-        $callback['signature'] = app(Signature::class)->forResponse($callback, Signature::THREEDS_CALLBACK);
+        $callback['signature'] = $this->signature()->forResponse($callback, Signature::THREEDS_CALLBACK);
         $this->post(route('cashier.callback', ['iyzico', $payment->id]), $callback);
 
         $this->assertSame(PaymentStatus::Failed, $payment->fresh()->status);

@@ -56,7 +56,7 @@ class IyzicoClientTest extends TestCase
         });
     }
 
-    public function test_failure_responses_throw_with_error_details(): void
+    public function test_failure_responses_are_returned_with_error_details(): void
     {
         Http::fake(['*' => Http::response([
             'status' => 'failure',
@@ -65,14 +65,14 @@ class IyzicoClientTest extends TestCase
             'errorGroup' => 'NOT_SUFFICIENT_FUNDS',
         ])]);
 
-        try {
-            $this->client()->post('/payment/auth', ['price' => '1']);
-            $this->fail('Expected exception.');
-        } catch (IyzicoApiException $e) {
-            $this->assertSame('10051', $e->errorCode);
-            $this->assertSame('NOT_SUFFICIENT_FUNDS', $e->errorGroup);
-            $this->assertSame('Kart limiti yetersiz', $e->getMessage());
-        }
+        // Business failures are data; only transport failures throw.
+        $response = $this->client()->post('/payment/auth', ['price' => '1']);
+
+        $this->assertTrue($response->failed());
+        $this->assertTrue($response->isDecline());
+        $this->assertSame('10051', $response->errorCode());
+        $this->assertSame('NOT_SUFFICIENT_FUNDS', $response->errorGroup());
+        $this->assertSame('Kart limiti yetersiz', $response->errorMessage());
     }
 
     public function test_non_json_responses_throw(): void
