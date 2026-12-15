@@ -1,6 +1,6 @@
 # Cashier iyzico
 
-[iyzico](https://www.iyzico.com) (iyzipay) gateway driver for **cashier-core**, a Laravel Cashier-style subscription billing engine.
+[iyzico](https://www.iyzico.com) (iyzipay) gateway driver for **[cashier-core](https://github.com/kenarsuleyman/cashier-core)**, a Laravel Cashier-style subscription billing engine.
 
 - **Subscriptions** (trials, proration, quantities, coupons, dunning, receipts…) are run by cashier-core's own engine. This package does **not** use iyzico's subscription API.
 - **This package** stores cards with iyzico card storage, charges them without 3DS for renewals (`paymentGroup=SUBSCRIPTION`), and runs 3DS and checkout-form payments. It also handles refunds, lookups and webhooks.
@@ -8,10 +8,12 @@
 
 Requires PHP 8.3+ and Laravel 12 or 13.
 
+Version 0.x: the API may still change between minor versions. Tested against the iyzico sandbox, not yet with live payments.
+
 ## Installation
 
 ```bash
-composer require cashier-core/cashier-core cashier-iyzico/cashier-iyzico
+composer require kenarsuleyman/cashier-core kenarsuleyman/cashier-iyzico
 php artisan vendor:publish --tag=cashier-migrations
 php artisan migrate
 ```
@@ -99,7 +101,7 @@ $gateway->binCheck('55287900');
 ## Testing
 
 ```bash
-composer install            # links ../cashier-core through a path repository
+composer install            # uses ../cashier-core if you have it checked out
 vendor/bin/phpunit          # offline: the iyzico API is faked with Http::fake()
 vendor/bin/phpunit --group live   # real sandbox; needs IYZICO_SANDBOX_API_KEY / IYZICO_SANDBOX_SECRET_KEY (e.g. in a local phpunit.xml)
 ```
@@ -111,3 +113,7 @@ The live suite runs these against the iyzico sandbox:
 - refunds and declines;
 - 3DS and checkout-form initialization;
 - a full renewal through `cashier:bill`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
