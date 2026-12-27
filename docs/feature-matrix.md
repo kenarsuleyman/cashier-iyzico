@@ -52,7 +52,7 @@
 | checkoutCharge / guest checkout | ✅ | Checkout Form (`/checkoutform/initialize/auth/ecom`), returned as a Responsable redirect or iframe |
 | Pay with iyzico | ✅ extra | PWI initialize and retrieve |
 | Pre-auth + capture (`Payment::capture`) | ✅ | preauth / postauth (capture within 25 days, up to +10% of the hold) |
-| refund() | ✅ | v2 amount-based `/v2/payment/refund` (partial, within 365 days). Also `cancel` for full same-day voids. |
+| refund() | ✅ | v2 amount-based `/v2/payment/refund` (partial, within 365 days: `Capabilities::$refundWindowDays`). Also `cancel` for full same-day voids. |
 | findPayment | ✅ | `/payment/detail` |
 | Installments (taksit) / BIN lookup | ✅ extra | `/payment/iyzipos/installment`, `/payment/bin/check` (no Stripe equivalent) |
 | **Invoices** | | |

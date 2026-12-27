@@ -100,6 +100,8 @@ class IyzicoGateway implements ChecksHealth, Gateway, SupportsInstallments
             signedWebhooks: true,
             currencies: ['TRY', 'USD', 'EUR', 'GBP', 'NOK', 'CHF'],
             minimumCharge: 100,
+            // docs: ek-servisler/iptal-ve-iade
+            refundWindowDays: 365,
         );
     }
 

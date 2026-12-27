@@ -49,7 +49,7 @@ Then follow the cashier-core README: add the `Billable` trait, define prices in 
 | On-session payment without a card | Checkout form (redirect to `paymentPageUrl`); the result is fetched by token |
 | Pay page with a saved card | 3DS with `cardUserKey` + `cardToken` |
 | Reconciliation of unknown outcomes | `/payment/detail` by `paymentConversationId` (`5087` = not found) |
-| Refunds | `/v2/payment/refund` (amount based, partial allowed) |
+| Refunds | `/v2/payment/refund` (amount based, partial allowed, up to 365 days after the payment) |
 | Saved cards | `/cardstorage/card(s)`; the customer reference is `cardUserKey` |
 
 ⚠️ **iyzico does not reject a reused `conversationId`: it charges again.** cashier-core never re-sends a charge whose outcome is unknown. It looks the charge up first and retries with a new key.

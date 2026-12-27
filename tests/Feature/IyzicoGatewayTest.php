@@ -343,6 +343,17 @@ class IyzicoGatewayTest extends TestCase
         $this->assertSame('invalid_signature', $other->fresh()->failure_code);
     }
 
+    public function test_payments_are_refundable_for_a_year(): void
+    {
+        $payment = new \CashierCore\Models\Payment(['gateway' => 'iyzico', 'status' => 'succeeded', 'amount' => 10000, 'refunded_amount' => 0, 'currency' => 'TRY']);
+
+        $payment->paid_at = now()->subDays(364);
+        $this->assertTrue($payment->isRefundable());
+
+        $payment->paid_at = now()->subDays(366);
+        $this->assertFalse($payment->isRefundable());
+    }
+
     public function test_refunds_use_v2_amount_based_refunds(): void
     {
         Http::fake([
